@@ -1,6 +1,12 @@
 import { MODULE_BY_KEY } from '@/data/modules'
 import { allRows, listRows, resetRows, saveRows } from '@/data/local-store'
 import type { ActionResult, EntryRow, ModuleMeta, OverviewResult, PageResult } from '@/data/types'
+import {
+  EVIDENCE_FREE,
+  EVIDENCE_OWNER_FIELD,
+  EVIDENCE_STATUS_FIELD,
+  REQUEST_ID_FIELD,
+} from '@/data/waterfall-seed'
 import { domainFor } from '@/domain'
 
 // 会写进数据的「往回走」动作：命中就把这条记录标成异常态，看板上能一眼看出来。
@@ -66,9 +72,10 @@ export function runAction(key: string, id: number, action: string): ActionResult
       return { ok: false, message: hold.message }
     }
   }
+  const previous = rows[index]
   const lastStatus = meta.statuses[meta.statuses.length - 1]
   const updated: EntryRow = {
-    ...rows[index],
+    ...previous,
     status: target,
     pending: target !== lastStatus && target !== '已确认',
     abnormal: NEGATIVE_ACTIONS.some((verb) => action.startsWith(verb)),
@@ -76,7 +83,161 @@ export function runAction(key: string, id: number, action: string): ActionResult
   const next = [...rows]
   next[index] = updated
   saveRows(key, next)
+  // 撤回/作废等回退动作：若这条记录曾消费过时序证据，把同一份传输退回待引用，
+  // 让另一个工作台入口的经办人还能核查这段等待。
+  if (meta.evidence && NEGATIVE_ACTIONS.some((verb) => action.startsWith(verb))) {
+    releaseEvidence(key, id)
+  }
   return { ok: true, message: `${meta.entity}已${action}，当前状态「${target}」` }
+}
+
+// ========== 时序证据（资源瀑布）消费 ==========
+
+export type EvidenceCandidate = EntryRow & {
+  /** 同一份传输是否已经被另一条记录计入等待。 */
+  occupied: boolean
+  /** 占用该传输的登记编号，用于向经办人说明受阻来源。 */
+  occupiedBy: string
+}
+
+// 按资源路径（地址）找出候选的真实请求；同地址的两次实际请求在这里仍是两条独立候选。
+export function listEvidenceCandidates(key: string, id: number): {
+  ok: boolean
+  message: string
+  matchField: string
+  resourcePath: string
+  candidates: EvidenceCandidate[]
+} {
+  const meta = moduleMeta(key)
+  const evidence = meta.evidence
+  if (!evidence) {
+    return { ok: false, message: `${meta.entity}没有配置时序证据来源`, matchField: '', resourcePath: '', candidates: [] }
+  }
+  const owner = listRows(key).find((row) => Number(row.id) === id)
+  if (!owner) {
+    return { ok: false, message: `没有找到编号为 ${id} 的${meta.entity}`, matchField: evidence.match_field, resourcePath: '', candidates: [] }
+  }
+  const resourcePath = String(owner[evidence.match_field] ?? '').trim()
+  const sourceRows = listRows(evidence.source)
+  const candidates: EvidenceCandidate[] = sourceRows
+    .filter((row) => String(row[evidence.source_match_field] ?? '') === resourcePath)
+    .map((row) => ({
+      ...row,
+      occupied: row[EVIDENCE_STATUS_FIELD] !== EVIDENCE_FREE,
+      occupiedBy: String(row[EVIDENCE_OWNER_FIELD] ?? ''),
+    }))
+  return { ok: true, message: '', matchField: evidence.match_field, resourcePath, candidates }
+}
+
+export interface ConsumeEvidenceResult extends ActionResult {
+  requestNo?: string
+  blocked?: boolean
+  occupiedBy?: string
+}
+
+// 消费一次真实请求的时序证据。同一份传输（同一请求编号）只能被一条记录消费：
+// 跨工作台入口重复办理同一传输时直接拦截，并回传发起请求的那一次和受阻结果。
+export function consumeEvidence(key: string, id: number, requestNo: string): ConsumeEvidenceResult {
+  const meta = moduleMeta(key)
+  const evidence = meta.evidence
+  if (!evidence) {
+    return { ok: false, message: `${meta.entity}没有配置时序证据来源` }
+  }
+  const ownerRows = listRows(key)
+  const ownerIndex = ownerRows.findIndex((row) => Number(row.id) === id)
+  if (ownerIndex < 0) {
+    return { ok: false, message: `没有找到编号为 ${id} 的${meta.entity}` }
+  }
+  const owner = ownerRows[ownerIndex]
+  const sourceRows = listRows(evidence.source)
+  const sourceIndex = sourceRows.findIndex((row) => String(row[REQUEST_ID_FIELD]) === requestNo)
+  if (sourceIndex < 0) {
+    return { ok: false, message: `瀑布图中找不到请求编号 ${requestNo} 的时序证据` }
+  }
+  const evidenceRow = sourceRows[sourceIndex]
+  const expectedPath = String(owner[evidence.match_field] ?? '').trim()
+  if (String(evidenceRow[evidence.source_match_field] ?? '') !== expectedPath) {
+    return { ok: false, message: `请求编号 ${requestNo} 的资源路径与本条${meta.entity}不一致，不能作为同次请求证据` }
+  }
+  const occupiedBy = String(evidenceRow[EVIDENCE_OWNER_FIELD] ?? '')
+  if (evidenceRow[EVIDENCE_STATUS_FIELD] !== EVIDENCE_FREE && occupiedBy !== String(owner['登记编号'] ?? '')) {
+    return {
+      ok: false,
+      blocked: true,
+      occupiedBy,
+      requestNo,
+      message: `请求 ${requestNo} 这份传输已由 ${occupiedBy || '另一条记录'} 在办理时计入等待，不能在本条${meta.entity}重复计入，请改核对同地址的另一次请求或标记待核`,
+    }
+  }
+
+  const ownerNo = String(owner['登记编号'] ?? `id:${id}`)
+  const nextSource = [...sourceRows]
+  nextSource[sourceIndex] = {
+    ...evidenceRow,
+    [EVIDENCE_STATUS_FIELD]: '已引用',
+    [EVIDENCE_OWNER_FIELD]: ownerNo,
+  }
+  saveRows(evidence.source, nextSource)
+
+  // 同一条记录重复办理同一证据：幂等返回，不重复占用。
+  const previousNo = String(owner[evidence.id_field] ?? '')
+  if (previousNo && previousNo !== requestNo) {
+    releaseEvidenceRow(key, owner, previousNo, ownerNo)
+  }
+  const nextOwners = [...ownerRows]
+  nextOwners[ownerIndex] = { ...owner, [evidence.id_field]: requestNo }
+  saveRows(key, nextOwners)
+
+  return {
+    ok: true,
+    requestNo,
+    message: `已消费请求 ${requestNo} 的同次真实时序证据，当前${meta.entity}登记编号 ${ownerNo}`,
+  }
+}
+
+function releaseEvidenceRow(key: string, owner: EntryRow, requestNo: string, ownerNo: string): void {
+  const meta = moduleMeta(key)
+  if (!meta.evidence) return
+  const sourceRows = listRows(meta.evidence.source)
+  const sourceIndex = sourceRows.findIndex((row) => String(row[REQUEST_ID_FIELD]) === requestNo)
+  if (sourceIndex < 0) return
+  const evidenceRow = sourceRows[sourceIndex]
+  if (String(evidenceRow[EVIDENCE_OWNER_FIELD] ?? '') !== ownerNo) return
+  const nextSource = [...sourceRows]
+  nextSource[sourceIndex] = { ...evidenceRow, [EVIDENCE_STATUS_FIELD]: EVIDENCE_FREE, [EVIDENCE_OWNER_FIELD]: '' }
+  saveRows(meta.evidence.source, nextSource)
+}
+
+// 撤回记录时释放其占用的证据，避免同一份传输被永久锁死。
+export function releaseEvidence(key: string, id: number): ActionResult {
+  const meta = moduleMeta(key)
+  const evidence = meta.evidence
+  if (!evidence) {
+    return { ok: false, message: `${meta.entity}没有配置时序证据来源` }
+  }
+  const owner = listRows(key).find((row) => Number(row.id) === id)
+  if (!owner) {
+    return { ok: false, message: `没有找到编号为 ${id} 的${meta.entity}` }
+  }
+  const requestNo = String(owner[evidence.id_field] ?? '')
+  if (!requestNo) {
+    return { ok: true, message: '该记录未占用时序证据' }
+  }
+  const ownerNo = String(owner['登记编号'] ?? `id:${id}`)
+  releaseEvidenceRow(key, owner, requestNo, ownerNo)
+  const ownerRows = listRows(key)
+  const ownerIndex = ownerRows.findIndex((row) => Number(row.id) === id)
+  if (ownerIndex >= 0) {
+    const nextOwners = [...ownerRows]
+    nextOwners[ownerIndex] = { ...nextOwners[ownerIndex], [evidence.id_field]: '' }
+    saveRows(key, nextOwners)
+  }
+  return { ok: true, message: `已释放请求 ${requestNo} 的时序证据` }
+}
+
+// 找不到证据时把记录标记为待核：不占用任何瀑布请求，等待后续补证。
+export function markEvidencePending(key: string, id: number): ActionResult {
+  return runAction(key, id, '标记待核')
 }
 
 export function resetModule(key: string): PageResult {
@@ -292,6 +453,10 @@ export function batchRunAction(key: string, action: string): { success: number; 
   let failed = 0
 
   for (const row of rows) {
+    // 资源瀑布这类只读采集模块没有登记该动作，整模块跳过而不是逐条报错。
+    if (!domainFor(key).actionTarget(action)) {
+      continue
+    }
     const result = runAction(key, Number(row.id), action)
     if (result.ok) {
       success++

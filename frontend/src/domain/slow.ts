@@ -4,10 +4,13 @@ export const MODULE = 'slow'
 export const ENTITY = '慢资源'
 export const NAME = '慢资源'
 export const OPERATION_TERM = "标记慢资源"
-export const FIELDS = ["资源路径", "加载耗时", "阻塞影响", "登记编号", "负责人", "生效版本", "附注"]
+export const FIELDS = ["资源路径", "加载耗时", "阻塞影响", "证据请求编号", "登记编号", "负责人", "生效版本", "附注"]
 export const REQUIRED_FIELDS = ["资源路径", "加载耗时", "阻塞影响"]
-export const STATUS_ORDER = ["草稿", "待确认", "已确认", "已撤回"]
-export const ACTION_RULES: Record<string, string> = {"标记慢资源": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"}
+export const STATUS_ORDER = ["草稿", "待确认", "待核", "已确认", "已撤回"]
+export const ACTION_RULES: Record<string, string> = {"标记慢资源": "已确认", "提交确认": "待确认", "标记待核": "待核", "撤回记录": "已撤回"}
+// 证据核对动作不走普通状态机，由 local-service 的证据消费流程统一办理。
+export const EVIDENCE_ACTION = "核对证据"
+export const EVIDENCE_ID_FIELD = "证据请求编号"
 
 export function validate(values: Record<string, string>): string[] {
   const errors: string[] = []

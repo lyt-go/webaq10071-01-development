@@ -100,6 +100,64 @@
       </form>
     </div>
 
+    <div v-if="showEvidence" class="modal-backdrop" data-testid="evidence-modal">
+      <div class="modal modal-wide">
+        <h3>核对时序证据 · {{ evidenceRow?.['登记编号'] }}</h3>
+        <p class="page-desc">
+          资源路径「{{ evidencePath }}」。以下是同地址的真实请求时序，按唯一请求编号定份；
+          同地址的两次实际请求互相独立，已被其他登记引用的传输不能在本页重复计入等待。
+        </p>
+        <p v-if="evidenceError" class="error-text" data-testid="evidence-blocked">{{ evidenceError }}</p>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>请求编号</th>
+                <th>发起页面</th>
+                <th>发起时刻</th>
+                <th>总耗时</th>
+                <th>响应状态</th>
+                <th>证据状态</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="candidate in evidenceCandidates" :key="String(candidate.id)" :data-testid="`evidence-candidate-${candidate[REQUEST_ID_FIELD]}`">
+                <td>{{ candidate[REQUEST_ID_FIELD] }}</td>
+                <td>{{ candidate['发起页面'] }}</td>
+                <td>{{ candidate['发起时刻'] }}ms</td>
+                <td>{{ candidate['总耗时'] }}ms</td>
+                <td>{{ candidate['响应状态'] }}</td>
+                <td>
+                  <span v-if="candidate.occupied" class="fail-tag">已被 {{ candidate.occupiedBy }} 引用</span>
+                  <span v-else class="pass-tag">待引用</span>
+                </td>
+                <td>
+                  <button
+                    class="link"
+                    type="button"
+                    :data-testid="`consume-${candidate[REQUEST_ID_FIELD]}`"
+                    @click="consume(candidate)"
+                  >
+                    消费该次时序
+                  </button>
+                </td>
+              </tr>
+              <tr v-if="!evidenceCandidates.length">
+                <td colspan="7" class="empty-state">
+                  本次采集没有捕获该资源的请求时序，无法提供同次证据，可先标记待核。
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="page-actions">
+          <button class="btn" type="button" @click="markPending" data-testid="evidence-mark-pending">标记待核</button>
+          <button class="btn ghost" type="button" @click="showEvidence = false">关闭</button>
+        </div>
+      </div>
+    </div>
+
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
@@ -119,9 +177,14 @@ import {
   batchRunAction,
   resetModule,
   generateCrossModuleReport,
+  listEvidenceCandidates,
+  consumeEvidence,
+  markEvidencePending,
+  type EvidenceCandidate,
 } from '@/api/local-service'
 import type { EntryRow } from '@/data/types'
 import { domainFor } from '@/domain'
+import { REQUEST_ID_FIELD } from '@/data/waterfall-seed'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
@@ -133,6 +196,13 @@ const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+
+// 时序证据核对弹窗：仅配置了 evidence 的模块（慢资源）会用到。
+const showEvidence = ref(false)
+const evidenceRow = ref<EntryRow | null>(null)
+const evidenceCandidates = ref<EvidenceCandidate[]>([])
+const evidencePath = ref('')
+const evidenceError = ref('')
 
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
@@ -243,6 +313,11 @@ async function submitCreate() {
 
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
+  // 证据核对动作打开证据选择器，由经办人挑选同一次真实请求，不直接走状态机。
+  if (meta.evidence && action === meta.evidence.action) {
+    openEvidence(row)
+    return
+  }
   try {
     const result = await applyAction(meta.key, Number(row.id), action)
     if (!result.ok) throw new Error(result.message)
@@ -250,6 +325,45 @@ async function runAction(action: string, row: EntryRow) {
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'
   }
+}
+
+function openEvidence(row: EntryRow) {
+  evidenceError.value = ''
+  const payload = listEvidenceCandidates(meta.key, Number(row.id))
+  if (!payload.ok) {
+    errorMessage.value = payload.message
+    return
+  }
+  evidenceRow.value = row
+  evidenceCandidates.value = payload.candidates
+  evidencePath.value = payload.resourcePath
+  showEvidence.value = true
+}
+
+async function consume(candidate: EvidenceCandidate) {
+  if (!evidenceRow.value) return
+  evidenceError.value = ''
+  const result = consumeEvidence(meta.key, Number(evidenceRow.value.id), String(candidate[REQUEST_ID_FIELD]))
+  if (!result.ok) {
+    // 受阻时保留弹窗：让经办人同时看到发起请求的那一次和受阻的操作结果。
+    evidenceError.value = result.message
+    return
+  }
+  showEvidence.value = false
+  errorMessage.value = result.message
+  await reload()
+}
+
+async function markPending() {
+  if (!evidenceRow.value) return
+  const result = markEvidencePending(meta.key, Number(evidenceRow.value.id))
+  if (!result.ok) {
+    evidenceError.value = result.message
+    return
+  }
+  showEvidence.value = false
+  errorMessage.value = result.message
+  await reload()
 }
 
 async function batchConfirm() {

@@ -214,23 +214,38 @@ export const SEED_ROWS: Record<string, EntryRow[]> = {
   "slow": [
     {
       "id": 1, "status": "已确认", "pending": false, "abnormal": true,
-      "资源路径": "/assets/vendor-bundle.js", "加载耗时": "4800", "阻塞影响": "阻塞首屏渲染约4.8秒",
+      "资源路径": "/assets/vendor-bundle.js", "加载耗时": "4800", "阻塞影响": "阻塞首屏渲染约4.8秒", "证据请求编号": "",
       "登记编号": "SLOW-0001", "负责人": "王鹏", "生效版本": "v2.3.1", "附注": "vendor包过大需拆包"
     },
     {
       "id": 2, "status": "已确认", "pending": false, "abnormal": true,
-      "资源路径": "https://cdn.example.com/hero-image.jpg", "加载耗时": "3500", "阻塞影响": "LCP严重延迟",
+      "资源路径": "https://cdn.example.com/hero-image.jpg", "加载耗时": "3500", "阻塞影响": "LCP严重延迟", "证据请求编号": "",
       "登记编号": "SLOW-0002", "负责人": "李敏", "生效版本": "v2.3.1", "附注": "主图未压缩影响LCP"
     },
     {
       "id": 3, "status": "已确认", "pending": false, "abnormal": false,
-      "资源路径": "/assets/styles.css", "加载耗时": "980", "阻塞影响": "CSS阻塞解析",
+      "资源路径": "/assets/styles.css", "加载耗时": "980", "阻塞影响": "CSS阻塞解析", "证据请求编号": "",
       "登记编号": "SLOW-0003", "负责人": "赵刚", "生效版本": "v2.3.0", "附注": "CSS文件适中"
     },
     {
       "id": 4, "status": "待确认", "pending": true, "abnormal": false,
-      "资源路径": "https://analytics.example.com/sdk.js", "加载耗时": "2200", "阻塞影响": "分析SDK延迟文档解析",
+      "资源路径": "https://analytics.example.com/sdk.js", "加载耗时": "2200", "阻塞影响": "分析SDK延迟文档解析", "证据请求编号": "",
       "登记编号": "SLOW-0004", "负责人": "王鹏", "生效版本": "v2.4.0", "附注": "第三方SDK影响加载"
+    },
+    {
+      "id": 5, "status": "待确认", "pending": true, "abnormal": true,
+      "资源路径": "/assets/lazy-chunk.js", "加载耗时": "3000", "阻塞影响": "商品页懒加载分片阻塞首屏交互", "证据请求编号": "",
+      "登记编号": "SLOW-0005", "负责人": "李敏", "生效版本": "v2.4.0", "附注": "同一次lazy-chunk传输跨商品页与结算页入口，先由商品页核查"
+    },
+    {
+      "id": 6, "status": "待确认", "pending": true, "abnormal": true,
+      "资源路径": "/assets/lazy-chunk.js", "加载耗时": "3360", "阻塞影响": "结算页等待同一份懒加载分片", "证据请求编号": "",
+      "登记编号": "SLOW-0006", "负责人": "赵刚", "生效版本": "v2.4.0", "附注": "与SLOW-0005同地址，但结算页是另一次独立请求，证据需分开核对"
+    },
+    {
+      "id": 7, "status": "待确认", "pending": true, "abnormal": false,
+      "资源路径": "/assets/legacy-tracker.js", "加载耗时": "1700", "阻塞影响": "旧版埋点脚本拖慢搜索页", "证据请求编号": "",
+      "登记编号": "SLOW-0007", "负责人": "陈晓", "生效版本": "v2.4.0", "附注": "本次采集没有捕获该资源的请求时序，先标记待核"
     },
   ],
   "priority": [

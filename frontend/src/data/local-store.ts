@@ -1,15 +1,21 @@
 import { SEED_ROWS } from './seed'
 import type { EntryRow } from './types'
+import { WATERFALL_MODULE_KEY, WATERFALL_SEED_ROWS } from './waterfall-seed'
 
 // 本地持久化：数据放在 localStorage 里，刷新、关掉再打开都还在。
 const STORAGE_KEY = 'load-timeline:entries'
+
+function buildSeed(): Record<string, EntryRow[]> {
+  // 资源瀑布的 200 条时序在构建期由确定性过程生成，和示例数据合并播种。
+  return { ...SEED_ROWS, [WATERFALL_MODULE_KEY]: WATERFALL_SEED_ROWS }
+}
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
 }
 
 function readStorage(): Record<string, EntryRow[]> {
-  const fallback = clone(SEED_ROWS)
+  const fallback = clone(buildSeed())
   if (typeof window === 'undefined' || !window.localStorage) {
     return fallback
   }
@@ -49,7 +55,7 @@ export function saveRows(key: string, rows: EntryRow[]): void {
 }
 
 export function resetRows(key: string): EntryRow[] {
-  const rows = clone(SEED_ROWS[key] ?? [])
+  const rows = clone(buildSeed()[key] ?? [])
   saveRows(key, rows)
   return rows
 }

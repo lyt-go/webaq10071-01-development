@@ -8,6 +8,7 @@ import * as lcp from './lcp'
 import * as fid from './fid'
 import * as tti from './tti'
 import * as slow from './slow'
+import * as waterfall from './waterfall'
 import * as priority from './priority'
 import * as block from './block'
 import * as render from './render'
@@ -28,6 +29,7 @@ const DOMAINS = {
   fid,
   tti,
   slow,
+  waterfall,
   priority,
   block,
   render,

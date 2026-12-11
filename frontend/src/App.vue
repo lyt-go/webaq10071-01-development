@@ -71,6 +71,7 @@ const navItems = [
   { label: "首次输入", path: "/fid" },
   { label: "交互就绪", path: "/tti" },
   { label: "慢资源", path: "/slow" },
+  { label: "资源瀑布", path: "/waterfall" },
   { label: "加载优先级", path: "/priority" },
   { label: "阻塞清单", path: "/block" },
   { label: "渲染阶段", path: "/render" },
